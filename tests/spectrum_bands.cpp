@@ -9,6 +9,7 @@
 #include "ParticleMath.hpp"
 #include "FireHeat.hpp"
 #include "FireAccents.hpp"
+#include "SnowField.hpp"
 #include <array>
 
 #include <cmath>
@@ -33,6 +34,49 @@ int main() {
         stereo[i * 2] = 0.6f * std::sin(2.0f * pi * 110.0f * t);
         stereo[i * 2 + 1] = 0.4f * std::sin(2.0f * pi * 880.0f * t);
     }
+
+    // Snowfall: VU controls density, settling rises to 2/3 of the
+    // viewport then sweeps completely clear; keep flake count bounded.
+    SnowField quietSnow, stormSnow;
+    quietSnow.resize(1080,1920);
+    stormSnow.resize(3440,1440);
+    CHECK(quietSnow.viewWidth==1080 && quietSnow.viewHeight==1920);
+    for(int frame=0;frame<100;++frame) {
+        quietSnow.advance(0.0f,1,0.10f,0.0f);
+        stormSnow.advance(0.88f,2,0.10f,0.55f);
+    }
+    CHECK(stormSnow.flakes.size()>quietSnow.flakes.size());
+    CHECK(stormSnow.averageDepth()>quietSnow.averageDepth());
+    CHECK(stormSnow.flakes.size()<=SnowField::kMaxFlakes);
+    CHECK(SnowField::densityName(0)[0]=='L');
+    CHECK(SnowField::densityName(2)[0]=='B');
+    CHECK(stormSnow.depthAt(-1.0f)>=0.0f);
+    CHECK(stormSnow.depthAt(2.0f)<=0.68f);
+
+    // Keep simulating a sustained full-scale track until a first sweep
+    // is completed. This runs without SDL or audio hardware.
+    for(int frame=0;frame<2500 && stormSnow.completedSweeps==0;++frame)
+        stormSnow.advance(0.93f,2,0.10f,0.70f);
+    CHECK(stormSnow.completedSweeps>=1);
+    CHECK(!stormSnow.sweeping);
+    CHECK(stormSnow.averageDepth()<0.02f);
+    CHECK(stormSnow.flakes.size()<=SnowField::kMaxFlakes);
+    CHECK(stormSnow.depthAt(0.5f)<0.02f);
+    const float beforeResize=stormSnow.averageDepth();
+    stormSnow.resize(1080,1600);
+    CHECK(stormSnow.viewWidth==1080 && stormSnow.viewHeight==1600);
+    CHECK(stormSnow.averageDepth()==beforeResize);
+    stormSnow.advance(0.5f,1,0.10f,0.0f);
+    CHECK(stormSnow.averageDepth()>=beforeResize);
+    const float lastDepth=stormSnow.averageDepth();
+    stormSnow.startSweep();
+    CHECK(stormSnow.sweeping);
+    stormSnow.advance(0.0f,1,0.10f);
+    CHECK(stormSnow.averageDepth()<=lastDepth);
+    for(int frame=0;frame<35;++frame)
+        stormSnow.advance(0.0f,1,0.10f);
+    CHECK(!stormSnow.sweeping);
+    CHECK(stormSnow.averageDepth()<0.01f);
 
     // Fire heat simulation: continuous unsegmented thermal pixels, channel
     // separation, horizontal mirror, size bounds, opacity and silence decay.
@@ -200,7 +244,7 @@ int main() {
     CHECK(compactWrapped.page == 1);
     const auto tinyHelp = shortcutHelpLayout(350.0f, 300.0f, 0);
     CHECK(tinyHelp.compact && tinyHelp.scale > 0.0f && tinyHelp.scale < 1.0f);
-    CHECK(kVisualShortcuts.size() == 18);
+    CHECK(kVisualShortcuts.size() == 19);
     CHECK(kControlShortcuts.size() == 14);
     for (const auto& item : kVisualShortcuts) {
         CHECK(item.key != nullptr && item.key[0] != '\0');
@@ -384,7 +428,8 @@ int main() {
     SessionSettings settings;
     settings.bands = 192;
     settings.palette = 7;
-    settings.visual = 3;
+    settings.visual = 4;
+    settings.snow_density = 2;
     settings.fire_palette = 2;
     settings.fire_peaks = 2;
     settings.fire_lines = true;
@@ -411,7 +456,8 @@ int main() {
     auto restored = readSessionSettings(configPath, &loaded);
     CHECK(loaded);
     CHECK(restored.bands == 192 && restored.palette == 7);
-    CHECK(restored.visual == 3 && restored.smoothing == 2);
+    CHECK(restored.visual == 4 && restored.smoothing == 2);
+    CHECK(restored.snow_density == 2);
     CHECK(restored.fire_palette==2 && restored.fire_peaks==2);
     CHECK(restored.fire_lines && restored.fire_meters);
     CHECK(restored.fire_speed==2);
@@ -437,6 +483,7 @@ int main() {
     CHECK(loaded);
     CHECK(restored.bands == 64 && restored.palette == 1);
     CHECK(restored.visual == 0);
+    CHECK(restored.snow_density == 2);
     CHECK(restored.fire_palette==2 && restored.fire_peaks==2);
     CHECK(restored.fire_lines && restored.fire_meters);
     CHECK(restored.fire_quality==0);
