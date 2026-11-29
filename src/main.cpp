@@ -28,6 +28,7 @@ struct Options {
     int palette = 3; // Prism Rainbow: all frequencies visibly color-coded
     SmoothingMode smoothing = SmoothingMode::Balanced;
     SpectrumStyle visual = SpectrumStyle::Lines;
+    int snowDensity = 1;
     bool engineering = false;
     bool balance = false;
     bool spectralSoftening = true;
@@ -74,6 +75,18 @@ Options parse(int argc, char** argv, Options options) {
         else if (flag == "--no-engineering") options.engineering = false;
         else if (flag == "--stereo-balance") options.balance = true;
         else if (flag == "--no-stereo-balance") options.balance = false;
+        else if (flag == "--snow-density" && i + 1 < argc) {
+            const std::string choice=argv[++i];
+            if (choice=="light") options.snowDensity=0;
+            else if (choice=="normal") options.snowDensity=1;
+            else if (choice=="blizzard") options.snowDensity=2;
+            else {
+                std::fprintf(stderr,
+                    "Invalid --snow-density '%s' (light/normal/blizzard).\n",
+                    choice.c_str());
+                options.valid=false;
+            }
+        }
         else if (flag == "--fire-meters") options.fireMeters = true;
         else if (flag == "--no-fire-meters") options.fireMeters = false;
         else if (flag == "--fire-lines") options.fireLines = true;
@@ -166,8 +179,9 @@ Options parse(int argc, char** argv, Options options) {
             else if (mode == "lines") options.visual = SpectrumStyle::Lines;
             else if (mode == "hybrid") options.visual = SpectrumStyle::Hybrid;
             else if (mode == "fire") options.visual = SpectrumStyle::Fire;
+            else if (mode == "snow") options.visual = SpectrumStyle::Snow;
             else {
-                std::fprintf(stderr, "Unknown --visual '%s' (led/lines/hybrid/fire).\n",
+                std::fprintf(stderr, "Unknown --visual '%s' (led/lines/hybrid/fire/snow).\n",
                              mode.c_str());
                 options.valid = false;
             }
@@ -206,7 +220,7 @@ Options parse(int argc, char** argv, Options options) {
             std::puts("SpectrumWall [--source TEXT] [--loopback] [--demo]"
                       " [--fourth] [--windowed] [--list-devices] [--bands 64..256]"
                       " [--palette 1..8] [--smoothing fast|balanced|liquid]"
-                      " [--visual led|lines|hybrid|fire] [--engineering] [--stereo-balance]"
+                      " [--visual led|lines|hybrid|fire|snow] [--snow-density light|normal|blizzard] [--engineering] [--stereo-balance]"
                       " [--retro3d off|baby|can|both] [--retro3d-size small|medium|large]"
                       " [--retro3d-beat] [--no-retro3d-beat]"
                       " [--fire-palette classic|blue|plasma]"
@@ -216,7 +230,7 @@ Options parse(int argc, char** argv, Options options) {
                       " [--defaults] [--no-save]");
             std::puts("Keys: Esc/Q quit; N next source; L toggle input/loopback;"
                       " D demo; 1..8/C palette; S smoothing; F frequency soften;"
-                      " G glow; T trails; R reflections; P particles; V visual (incl Fire); M center mirror;"
+                      " G glow; T trails; R reflections; P particles; V visual (incl Fire/Snow); 9 snow density; M center mirror;"
                       " H right portrait mirror; E engineering axes; J stereo balance;"
                       " [/] bands; B presets; K 3D model; U beat response; I 3D size;"
                       " X fire palette; Y fire tips; ; fire lines; Z fire speed;"
@@ -267,6 +281,7 @@ int main(int argc, char** argv) {
         initial.bands = saved.bands;
         initial.palette = saved.palette - 1;
         initial.visual = static_cast<SpectrumStyle>(saved.visual);
+        initial.snowDensity = saved.snow_density;
         initial.smoothing = static_cast<SmoothingMode>(saved.smoothing);
         initial.engineering = saved.engineering;
         initial.balance = saved.stereoBalance;
@@ -326,10 +341,11 @@ int main(int argc, char** argv) {
             std::printf("SpectrumWall: %zu active screens. "
                         "ESC/Q quit | N next audio | L loopback | D demo | 1-8 palettes |"
                         " S smoothing | F soften | G glow | T trails | R reflections |"
-                        " P particles | V visual (+Fire) | M center mirror | H right mirror |"
+                        " P particles | V visual (+Fire/Snow) | 9 snow density | M center mirror | H right mirror |"
                         " E engineering | J balance | K 3D | U beat | I size | F1 help | [/] bands | B presets\n",
                         wall.screenCount());
             wall.setSpectrumStyle(options.visual);
+            wall.setSnowDensity(options.snowDensity);
             wall.setEngineering(options.engineering);
             wall.setStereoBalance(options.balance);
             wall.setGlowMode(options.glow);
@@ -472,6 +488,11 @@ int main(int argc, char** argv) {
                         std::printf("\nReactive particles: %s\n",
                                     wall.particlesEnabled() ? "ON" : "OFF");
                         break;
+                    case SDLK_9:
+                        wall.cycleSnowDensity();
+                        std::printf("\nSnow density: %s (VU reactive)\n",
+                                    SnowField::densityName(wall.snowDensity()));
+                        break;
                     case SDLK_V:
                         wall.cycleSpectrumStyle();
                         std::printf("\nSpectrum visualization: %s\n",
@@ -606,6 +627,7 @@ int main(int argc, char** argv) {
                 finalSettings.bands = analyzer.bandCount();
                 finalSettings.palette = theme + 1;
                 finalSettings.visual = static_cast<int>(wall.spectrumStyle());
+                finalSettings.snow_density = wall.snowDensity();
                 finalSettings.smoothing = static_cast<int>(analyzer.smoothingMode());
                 finalSettings.engineering = wall.engineeringEnabled();
                 finalSettings.stereoBalance = wall.stereoBalanceEnabled();
