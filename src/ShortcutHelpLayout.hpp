@@ -11,10 +11,11 @@ struct ShortcutHelpRow {
 };
 
 // One authoritative list for the renderer and compact-menu paging.
-inline constexpr std::array<ShortcutHelpRow, 18> kVisualShortcuts {{
+inline constexpr std::array<ShortcutHelpRow, 19> kVisualShortcuts {{
     {"1-8",   "Choose color palette"},
     {"C",     "Next palette"},
-    {"V",     "LED / Lines / Hybrid / Fire"},
+    {"V",     "LED/Lines/Hybrid/Fire/Snow"},
+    {"9",     "Snow: light/normal/blizzard"},
     {"S",     "Smoothing profile"},
     {"F",     "Frequency softening"},
     {"G",     "Glow off / soft / vivid"},
@@ -54,7 +55,7 @@ struct ShortcutHelpLayout {
     int pages = 1;
     int page = 0;
     float panelWidth = 810.0f;
-    float panelHeight = 525.0f;
+    float panelHeight = 555.0f;
     float scale = 1.0f;
 };
 
@@ -68,7 +69,7 @@ inline ShortcutHelpLayout shortcutHelpLayout(float outputWidth,
     layout.pages = layout.compact ? 2 : 1;
     layout.page = layout.compact ? ((page % 2 + 2) % 2) : 0;
     layout.panelWidth = layout.compact ? 420.0f : 810.0f;
-    layout.panelHeight = 525.0f;
+    layout.panelHeight = 555.0f;
     const float widthRatio = std::max(0.1f,
         (outputWidth - 24.0f) / layout.panelWidth);
     const float heightRatio = std::max(0.1f,
