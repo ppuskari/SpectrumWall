@@ -34,7 +34,7 @@ Depending on your CMake/vcpkg generator, the executable may be under `build\src\
 - `--demo`: use synthetic stereo audio for visual testing.
 - `--fourth`: enable the optional second horizontal display if one exists.
 - `--windowed`: open movable bordered windows rather than borderless screen-filling displays.
-- `--visual led|lines|hybrid|fire`: choose segmented LEDs, fluid curves, Hybrid, or continuous classic Fire (default `lines`).
+- `--visual led|lines|hybrid|fire|snow`: choose segmented LEDs, fluid curves, Hybrid, continuous Fire or swirling Snow (default `lines`).
 - `--engineering`: enable engineering dBFS/frequency-axis legends and exact FFT bucket mouse probes at startup.
 - `--stereo-balance`: enable the independent center-monitor L/R RMS bias meter at startup.
 - `--palette N`: choose color scheme **1–8** (default 4, Prism Rainbow).
@@ -242,7 +242,8 @@ not saved as part of your display preferences.
 - **P** — toggle foreground audio spark particles (peak-triggered, bass-reactive) on all visualizer screens
 - **M** — toggle center-monitor stereo mirror (default on: bass from both channels meets at the middle)
 - **H** — toggle right portrait monitor frequency mirroring (default on; left portrait unchanged)
-- **V** — cycle LED → Fluid Lines → Hybrid → Fire without restarting capture
+- **V** — cycle LED → Fluid Lines → Hybrid → Fire → Snow without restarting capture
+- **9** — cycle Snow density (Light / Normal / Blizzard), with VU reactivity at each level
 - **E** — toggle Engineering Mode axes and live frequency/dBFS bucket probes
 - **J** — toggle the center stereo balance gauge (separate from Engineering Mode)
 - **[ / ]** — decrease / increase active spectrum bars by 16, clamped to 64–256
@@ -369,6 +370,57 @@ Example commands:
 .\\SpectrumWall.exe --bands 128 --palette 5 --visual hybrid --smoothing liquid
 .\\SpectrumWall.exe --visual led
 ```
+
+## Snowfall and sweeping accumulation (V or --visual snow)
+
+The fifth **V** mode turns the three main screens into a wintry snowfall
+display rather than an LED or FFT-bar visualization. It has its own
+bounded simulation for every monitor:
+
+- **Full-screen flakes** of different sizes, brightness, and drift speed;
+  layered gusts swirl them sideways and some catch the light as tiny
+  snow crystals. There are up to **720** active flakes per display.
+- **Music-driven weather:** the existing smoothed left/right VU envelopes
+  control the number, size, and fall speed of flakes, with a common
+  stereo contribution. Bass hits increase the gusts. The left portrait
+  responds mainly to left audio; the right to right audio; the center to
+  both. Even at zero input, a light ambient snow continues.
+- **Accumulating snowbank:** flakes settle across the entire lower
+  screen. The bank is an irregular blue-white drift, with a soft snow
+  surface and smooth pile growth.
+- **Sweeping clear:** once the average snow depth reaches approximately
+  **two-thirds of screen height**, a moving wind/snowplow gust sweeps
+  left to right over about **3.2 seconds**, clears the accumulated
+  snow and starts a fresh cycle. Each screen tracks its own pile;
+  snowfall density can differ with left/right program material.
+- **Engineering compatibility:** pressing `E` leaves the existing
+  frequency/dBFS axes and live FFT bucket probes available, with
+  calibrated RMS and sample-peak meters and waveforms drawn above the
+  snow. The `J` stereo-bias gauge remains available in the center.
+- **Other options:** Snow is a separate fifth visual style; LED, Fluid
+  Lines, Hybrid, Fire, its optional peak flames, and retro 3D remain
+  available. The optional fourth waterfall remains the waterfall.
+  The normal `P` audio sparks render in spectrum modes only; Snow
+  uses its own music-driven snowflake pool.
+
+**Testing:**
+
+```powershell
+.\\SpectrumWall.exe --visual snow --engineering --snow-density normal
+```
+
+Press **9** to switch **Light → Normal → Blizzard** during playback. The
+top-left display tells you the VU, accumulation depth, and whether a
+sweep is happening. The V key returns to your other visualizations.
+
+The selected style is stored as `visual=4` and density as
+`snow_density=0`, `1`, or `2` in `SpectrumWall.ini`. Previous
+configurations still default to Normal density, and all other saved
+audio, engineering, Fire, and 3D settings are unchanged.
+
+The snowbank is a deliberate visual effect, not a physical snowpack
+simulation; buildup and sweeping are accelerated to make a complete
+cycle observable during a listening session.
 
 ## Classic Fire mode (V or --visual fire)
 
