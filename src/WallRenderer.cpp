@@ -405,9 +405,15 @@ void WallRenderer::drawScreen(ScreenWindow& screen, const VisualState& state,
         SDL_RenderDebugTextFormat(r, 8.0f, 29.0f, "ENGINEERING: dBFS / LOG Hz");
     if (screen.role == ScreenRole::Center && stereoBalanceEnabled_)
         SDL_RenderDebugText(r, 8.0f, 40.0f, "STEREO RMS BALANCE: ON");
-    SDL_RenderDebugTextFormat(r,8.0f,54.0f,"PARTICLES: %s  SPARKS: %zu",
-                              particlesEnabled_?"ON":"OFF",
-                              screen.sparks.size());
+    if (snowDisplay)
+        SDL_RenderDebugTextFormat(r,8.0f,54.0f,
+            "SNOWFLAKES: %zu / %zu",
+            screen.snow.flakes.size(),SnowField::kMaxFlakes);
+    else
+        SDL_RenderDebugTextFormat(r,8.0f,54.0f,
+            "PARTICLES: %s  SPARKS: %zu",
+            particlesEnabled_?"ON":"OFF",
+            screen.sparks.size());
     if (spectrumStyle_ == SpectrumStyle::Snow && snowDisplay) {
         SDL_RenderDebugTextFormat(r,8.0f,65.0f,
             "SNOW %s | VU %.0f%% | COVER %.0f%%",
