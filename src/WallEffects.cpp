@@ -175,7 +175,8 @@ void WallRenderer::drawBloom(ScreenWindow& screen, float width, float height,
     // The Fire texture handles its own broad, soft glow. Don't leave
     // old LED bars or Fluid Lines ghosting behind the heat field.
     if (glowMode_ == 0 || screen.role == ScreenRole::Waterfall ||
-        spectrumStyle_ == SpectrumStyle::Fire ||
+        (spectrumStyle_ == SpectrumStyle::Fire ||
+         spectrumStyle_ == SpectrumStyle::Snow) ||
         screen.glowUnsupported) return;
 
     SDL_Renderer* renderer = screen.renderer;
