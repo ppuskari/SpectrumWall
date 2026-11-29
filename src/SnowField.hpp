@@ -146,7 +146,7 @@ struct SnowField {
             for(int col=0;col<kColumns;++col){
                 const float x=(static_cast<float>(col)+0.5f)/kColumns;
                 if(x<front)
-                    depth[col]=std::max(0.0f,depth[col]-delta*1.5f);
+                    depth[col]=0.0f;
             }
             if(sweepTime>=3.2f) {
                 sweeping=false;
