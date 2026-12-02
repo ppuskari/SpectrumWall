@@ -385,14 +385,20 @@ bounded simulation for every monitor:
   stereo contribution. Bass hits increase the gusts. The left portrait
   responds mainly to left audio; the right to right audio; the center to
   both. Even at zero input, a light ambient snow continues.
-- **Accumulating snowbank:** flakes settle across the entire lower
-  screen. The bank is an irregular blue-white drift, with a soft snow
-  surface and smooth pile growth.
-- **Sweeping clear:** once the average snow depth reaches approximately
-  **two-thirds of screen height**, a moving wind/snowplow gust sweeps
-  left to right over about **3.2 seconds**, clears the accumulated
-  snow and starts a fresh cycle. Each screen tracks its own pile;
-  snowfall density can differ with left/right program material.
+- **Pixel-accurate accumulation:** each falling flake deposits a small,
+  circular footprint of individual **screen-pixel-sized** snow grains,
+  proportional to the flake's visible radius. Grains hitting existing snow
+  have a chance of sticking; otherwise they travel left or right **one
+  pixel at a time** down the side of a mound until settling on a lower
+  shoulder or in a valley. This produces natural peaks, slopes and hollows
+  rather than a flat blanket or inflated five-column polygons. Snow depth
+  increases **only when actual flakes land**, even on a silent track.
+- **Sweeping clear:** when a *real deposited mound* reaches approximately
+  **two-thirds of screen height**, the moving wind/snowplow gust sweeps
+  left to right over about **3.2 seconds**, clearing snow pixel columns
+  behind it before a fresh accumulation begins. There is no artificial
+  time-based rising floor; this threshold can take longer to reach with
+  light or quiet snowfall. Each display accumulates independently.
 - **Engineering compatibility:** pressing `E` leaves the existing
   frequency/dBFS axes and live FFT bucket probes available, with
   calibrated RMS and sample-peak meters and waveforms drawn above the
@@ -418,9 +424,13 @@ The selected style is stored as `visual=4` and density as
 configurations still default to Normal density, and all other saved
 audio, engineering, Fire, and 3D settings are unchanged.
 
-The snowbank is a deliberate visual effect, not a physical snowpack
-simulation; buildup and sweeping are accelerated to make a complete
-cycle observable during a listening session.
+The snowbank is a deliberately lightweight granular simulation, not a
+full fluid or granular-physics engine. Its per-pixel snow mass is conserved
+during deposition and sideways rolling. The sweep still clears material
+visually when a natural mound reaches the threshold; the time to get there
+depends on the incoming flakes and their sizes rather than a synthetic
+snowfall timer. The rendered snow edge is batched into small strips for
+smooth multi-monitor performance while collision stays at one pixel.
 
 ## Classic Fire mode (V or --visual fire)
 
