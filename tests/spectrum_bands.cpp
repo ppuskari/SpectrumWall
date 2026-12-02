@@ -72,6 +72,60 @@ int main() {
           avalanche.snowPixels[66]>0); // others slide off shoulders
     CHECK(avalanche.columnHeight(64)<160);
 
+    // Open boundary regression: snow that falls outside or lands directly
+    // against the screen edge MUST NOT be clamped onto edge columns.
+    SnowField openEdges;
+    openEdges.resize(320,240);
+    const int gutter=openEdges.edgeRunoffPixels();
+    CHECK(gutter>=2);
+    CHECK(!openEdges.canSettleAt(0));
+    CHECK(!openEdges.canSettleAt(319));
+    CHECK(openEdges.canSettleAt(gutter));
+    CHECK(!openEdges.depositPixel(-1));
+    CHECK(!openEdges.depositPixel(320));
+    CHECK(!openEdges.depositPixel(0));
+    CHECK(!openEdges.depositPixel(319));
+    CHECK(openEdges.depositFlake(-0.05f,8.0f)==0);
+    CHECK(openEdges.depositFlake(1.05f,8.0f)==0);
+    CHECK(openEdges.totalPixels()==0);
+    for(int i=0;i<150;++i){
+        openEdges.depositFlake(0.001f,6.0f);
+        openEdges.depositFlake(0.999f,6.0f);
+    }
+    CHECK(openEdges.columnHeight(0)==0);
+    CHECK(openEdges.columnHeight(319)==0);
+    CHECK(openEdges.columnHeight(gutter-1)==0);
+    CHECK(openEdges.columnHeight(319-gutter+1)==0);
+
+    // A raised ridge near the side can shed grains off-screen.  Once the
+    // grain rolls into the gutter it disappears instead of forming a wall.
+    SnowField runoff;
+    runoff.resize(320,240);
+    const int first=runoff.edgeRunoffPixels();
+    runoff.snowPixels[first]=45;
+    runoff.snowPixels[first+1]=44;
+    const std::uint64_t beforeRunoff=runoff.totalPixels();
+    int stayed=0;
+    for(int i=0;i<200;++i)
+        stayed+=runoff.depositPixel(first)?1:0;
+    CHECK(stayed>0);
+    CHECK(stayed<200);
+    CHECK(runoff.totalPixels()==beforeRunoff+
+          static_cast<std::uint64_t>(stayed));
+    CHECK(runoff.snowPixels[0]==0);
+    CHECK(runoff.snowPixels[first-1]==0);
+
+    // Flying flakes exit the display instead of wrapping into the
+    // opposite edge and later depositing a second time.
+    SnowField exitSnow;
+    exitSnow.resize(320,240);
+    SnowFlake escaped;
+    escaped.x=1.06f; escaped.y=0.5f;
+    exitSnow.flakes.push_back(escaped);
+    exitSnow.advance(0.0f,0,0.01f);
+    CHECK(exitSnow.flakes.empty());
+    CHECK(exitSnow.totalPixels()==0);
+
     // VU must affect weather intensity, but the deposited height must only
     // reflect real flake contacts (not a timer or blanket increase).
     SnowField quietSnow, stormSnow;
