@@ -393,6 +393,13 @@ bounded simulation for every monitor:
   shoulder or in a valley. This produces natural peaks, slopes and hollows
   rather than a flat blanket or inflated five-column polygons. Snow depth
   increases **only when actual flakes land**, even on a silent track.
+- **Open screen edges:** flakes drifting beyond the monitor are not
+  wrapped to the opposite side, and off-screen grains are discarded
+  rather than clamped to the first/last pixel. A narrow (~0.5%-width)
+  runoff gutter on either side stays clear; snow rolling off the
+  boundary is allowed to fall away instead of hitting a retaining wall.
+  This prevents runaway left/right edge towers without changing
+  snowfall over the rest of the screen.
 - **Sweeping clear:** when a *real deposited mound* reaches approximately
   **two-thirds of screen height**, the moving wind/snowplow gust sweeps
   left to right over about **3.2 seconds**, clearing snow pixel columns
