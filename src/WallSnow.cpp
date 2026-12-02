@@ -111,19 +111,21 @@ void WallRenderer::drawSnowScreen(ScreenWindow& screen,
         SDL_RenderGeometry(renderer,nullptr,flakesMesh.data(),
                            static_cast<int>(flakesMesh.size()),nullptr,0);
 
-    // Deposited snow across all horizontal pixels, with a softened
-    // white ridge and cold blue-grey shading lower in the snowbank.
+    // Sample the true one-pixel snow surface rather than a coarse,
+    // time-filled 192-column polygon. The physics keeps every pixel;
+    // the geometry batches adjacent 1-2px strips for 60-FPS rendering.
     static thread_local std::vector<SDL_Vertex> pileMesh;
     pileMesh.clear();
-    pileMesh.reserve(SnowField::kColumns*12);
-    const int n=SnowField::kColumns;
+    const int strip=std::max(1,(snow.viewWidth+1799)/1800);
+    const int n=(snow.viewWidth+strip-1)/strip;
+    pileMesh.reserve(static_cast<std::size_t>(n)*12);
     for(int i=0;i<n;++i) {
-        const float x0=w*static_cast<float>(i)/n;
-        const float x1=w*static_cast<float>(i+1)/n;
-        const float y0=h*(1.0f-snow.depthAt(
-                                    static_cast<float>(i)/n));
-        const float y1=h*(1.0f-snow.depthAt(
-                                    static_cast<float>(i+1)/n));
+        const int px0=i*strip;
+        const int px1=std::min(snow.viewWidth,(i+1)*strip);
+        const float x0=static_cast<float>(px0);
+        const float x1=static_cast<float>(px1);
+        const float y0=h-static_cast<float>(snow.columnHeight(px0));
+        const float y1=h-static_cast<float>(snow.columnHeight(px1-1));
         const float layer=std::max(2.0f,std::min(15.0f,h*0.015f));
         const auto top0=snowVertex(x0,y0,0.96f,0.99f,1.0f,0.99f);
         const auto top1=snowVertex(x1,y1,0.96f,0.99f,1.0f,0.99f);
