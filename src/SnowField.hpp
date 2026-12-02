@@ -75,6 +75,16 @@ struct SnowField {
                    kSweepThreshold*static_cast<float>(height))));
     }
 
+    // Open side boundaries. Only a very narrow off-screen runoff gutter
+    // (about 0.5% of width, min 2px) is kept clear of accumulation.
+    // Grains that enter it leave the display, rather than hitting a wall.
+    int edgeRunoffPixels() const {
+        return std::clamp(viewWidth/200,2,20);
+    }
+    bool canSettleAt(int px) const {
+        const int gutter=edgeRunoffPixels();
+        return px>=gutter && px<viewWidth-gutter;
+    }
     int columnHeight(int px) const {
         if(snowPixels.empty())return 0;
         return snowPixels[static_cast<std::size_t>(
@@ -108,17 +118,21 @@ struct SnowField {
     // hits a hilltop, it may stick, or roll one horizontal pixel at a time
     // down its lower neighbor until it reaches a shoulder or valley.
     // This conserves snow volume: there is no arbitrary settling fill.
-    void depositPixel(int pixelX) {
-        if(snowPixels.empty()||sweeping)return;
-        int x=std::clamp(pixelX,0,viewWidth-1);
+    bool depositPixel(int pixelX) {
+        if(snowPixels.empty()||sweeping||!canSettleAt(pixelX))
+            return false;
+        int x=pixelX;
         const int ceiling=maxHeightFor(viewHeight);
         constexpr int kMaxSlideSteps=512; // bounded work even on huge peaks
         for(int step=0;step<kMaxSlideSteps;++step) {
+            if(!canSettleAt(x))return false;
             const int here=columnHeight(x);
-            const int left=x>0?columnHeight(x-1):here;
-            const int right=x+1<viewWidth?columnHeight(x+1):here;
-            const bool l=x>0 && left<here;
-            const bool r=x+1<viewWidth && right<here;
+            // The runoff gutter is an open drain, not a snow-supporting
+            // boundary. Steep shoulders can shed grains off either side.
+            const int left=canSettleAt(x-1)?columnHeight(x-1):0;
+            const int right=canSettleAt(x+1)?columnHeight(x+1):0;
+            const bool l=left<here;
+            const bool r=right<here;
             if(!l&&!r)break;
             // Frost can adhere to an exposed crest; otherwise gravity rolls
             // it down a lower adjacent column. Bias toward a steeper drop,
@@ -130,8 +144,11 @@ struct SnowField {
                 x+=random()<chooseLeft?-1:1;
             }else x+=l?-1:1;
         }
-        if(snowPixels[static_cast<std::size_t>(x)]<ceiling)
-            ++snowPixels[static_cast<std::size_t>(x)];
+        if(!canSettleAt(x) ||
+           snowPixels[static_cast<std::size_t>(x)]>=ceiling)
+            return false;
+        ++snowPixels[static_cast<std::size_t>(x)];
+        return true;
     }
 
     // Land a visible flake as a disc of snow grains, proportional to the
@@ -142,17 +159,20 @@ struct SnowField {
         const float r=std::clamp(radius,0.6f,10.0f);
         const int grains=std::clamp(
             static_cast<int>(std::lround(3.14159265f*r*r*0.52f)),1,164);
-        const int center=std::clamp(
-            static_cast<int>(fraction*viewWidth),0,viewWidth-1);
+        // Grains outside the viewport, or beyond an open snow edge, are
+        // lost; they must never be clamped onto column zero / width-1.
+        if(fraction<0.0f||fraction>=1.0f)return 0;
+        const int center=static_cast<int>(fraction*viewWidth);
+        int accepted=0;
         for(int i=0;i<grains;++i) {
             // Uniform area sampling across the flake's small round footprint.
             const float distance=std::sqrt(random())*r;
             const float angle=6.283185307f*random();
             const int dx=static_cast<int>(std::lround(
                 std::cos(angle)*distance));
-            depositPixel(center+dx);
+            if(depositPixel(center+dx))++accepted;
         }
-        return grains;
+        return accepted;
     }
 
     void startSweep() {
@@ -213,8 +233,13 @@ struct SnowField {
                 if(f.x<front+0.08f)
                     f.x+=delta*(0.23f+0.18f*front);
             }
-            if(f.x>=1.05f)f.x-=1.10f;
-            if(f.x< -0.05f)f.x+=1.10f;
+            // Snow drifting completely outside a monitor exits; the old
+            // wraparound recycled edge flakes into the opposite wall.
+            if(f.x>1.05f || f.x< -0.05f) {
+                flakes[i]=flakes.back();
+                flakes.pop_back();
+                continue;
+            }
             const int pixelX=std::clamp(
                 static_cast<int>(f.x*viewWidth),0,viewWidth-1);
             const float snowLine=1.0f-
@@ -224,7 +249,8 @@ struct SnowField {
             const bool landed=f.y+f.radius/viewHeight>=snowLine ||
                               f.y>1.05f;
             if(landed) {
-                if(!sweeping)depositFlake(f.x,f.radius);
+                if(!sweeping && f.x>=0.0f && f.x<1.0f)
+                    depositFlake(f.x,f.radius);
                 flakes[i]=flakes.back();
                 flakes.pop_back();
             }else ++i;
