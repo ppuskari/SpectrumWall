@@ -35,8 +35,45 @@ int main() {
         stereo[i * 2 + 1] = 0.4f * std::sin(2.0f * pi * 880.0f * t);
     }
 
-    // Snowfall: VU controls density, settling rises to 2/3 of the
-    // viewport then sweeps completely clear; keep flake count bounded.
+    // Snow settling physics is now made of exact screen pixels. There must
+    // be NO fake settling that raises the screen without actual landings.
+    SnowField unfallen;
+    unfallen.resize(320,240);
+    CHECK(unfallen.totalPixels()==0);
+    unfallen.advance(0.0f,0,0.01f);
+    CHECK(unfallen.totalPixels()==0);
+    CHECK(unfallen.snowPixels.size()==320);
+    CHECK(unfallen.columnHeight(100)==0);
+
+    // A larger displayed flake deposits proportionally more physical snow.
+    SnowField tinyFlake, largeFlake;
+    tinyFlake.resize(320,720);
+    largeFlake.resize(320,720);
+    const int tinyGrains=tinyFlake.depositFlake(0.5f,1.0f);
+    const int largeGrains=largeFlake.depositFlake(0.5f,7.0f);
+    CHECK(tinyGrains>=1 && largeGrains>tinyGrains*25);
+    CHECK(tinyFlake.totalPixels()==static_cast<std::uint64_t>(tinyGrains));
+    CHECK(largeFlake.totalPixels()==static_cast<std::uint64_t>(largeGrains));
+    CHECK(largeFlake.columnHeight(160) > 0);
+    CHECK(largeFlake.averageDepth()>tinyFlake.averageDepth());
+
+    // Snow on top of a tall peak rolls in one-pixel lateral hops toward
+    // a lower neighbor, with a nonzero probability of sticking to the tip.
+    SnowField avalanche;
+    avalanche.resize(128,240);
+    avalanche.snowPixels[63]=28;
+    avalanche.snowPixels[64]=42;
+    avalanche.snowPixels[65]=27;
+    const std::uint64_t initialMass=avalanche.totalPixels();
+    for(int i=0;i<120;++i)avalanche.depositPixel(64);
+    CHECK(avalanche.totalPixels()==initialMass+120);
+    CHECK(avalanche.snowPixels[64]>42); // some stick on the peak
+    CHECK(avalanche.snowPixels[62]>0 ||
+          avalanche.snowPixels[66]>0); // others slide off shoulders
+    CHECK(avalanche.columnHeight(64)<160);
+
+    // VU must affect weather intensity, but the deposited height must only
+    // reflect real flake contacts (not a timer or blanket increase).
     SnowField quietSnow, stormSnow;
     quietSnow.resize(1080,1920);
     stormSnow.resize(3440,1440);
@@ -46,37 +83,39 @@ int main() {
         stormSnow.advance(0.88f,2,0.10f,0.55f);
     }
     CHECK(stormSnow.flakes.size()>quietSnow.flakes.size());
-    CHECK(stormSnow.averageDepth()>quietSnow.averageDepth());
+    CHECK(stormSnow.totalPixels()>quietSnow.totalPixels());
     CHECK(stormSnow.flakes.size()<=SnowField::kMaxFlakes);
     CHECK(SnowField::densityName(0)[0]=='L');
     CHECK(SnowField::densityName(2)[0]=='B');
     CHECK(stormSnow.depthAt(-1.0f)>=0.0f);
-    CHECK(stormSnow.depthAt(2.0f)<=0.68f);
+    CHECK(stormSnow.depthAt(2.0f)<=SnowField::kSweepThreshold);
 
-    // Keep simulating a sustained full-scale track until a first sweep
-    // is completed. This runs without SDL or audio hardware.
-    for(int frame=0;frame<2500 && stormSnow.completedSweeps==0;++frame)
-        stormSnow.advance(0.93f,2,0.10f,0.70f);
-    CHECK(stormSnow.completedSweeps>=1);
-    CHECK(!stormSnow.sweeping);
-    CHECK(stormSnow.averageDepth()<0.02f);
-    CHECK(stormSnow.flakes.size()<=SnowField::kMaxFlakes);
-    CHECK(stormSnow.depthAt(0.5f)<0.02f);
+    // Preserve snow shape on a window resize, with resampled pixel height.
     const float beforeResize=stormSnow.averageDepth();
     stormSnow.resize(1080,1600);
     CHECK(stormSnow.viewWidth==1080 && stormSnow.viewHeight==1600);
-    CHECK(stormSnow.averageDepth()==beforeResize);
-    stormSnow.advance(0.5f,1,0.10f,0.0f);
-    CHECK(stormSnow.averageDepth()>=beforeResize);
-    const float lastDepth=stormSnow.averageDepth();
-    stormSnow.startSweep();
-    CHECK(stormSnow.sweeping);
-    stormSnow.advance(0.0f,1,0.10f);
-    CHECK(stormSnow.averageDepth()<=lastDepth);
-    for(int frame=0;frame<35;++frame)
-        stormSnow.advance(0.0f,1,0.10f);
-    CHECK(!stormSnow.sweeping);
-    CHECK(stormSnow.averageDepth()<0.01f);
+    CHECK(std::abs(stormSnow.averageDepth()-beforeResize)<0.01f);
+    CHECK(stormSnow.totalPixels()>0);
+
+    // Real snow reaching 2/3 height triggers a moving sweep. Only the
+    // swept columns are cleared, followed by a fresh empty snowpack.
+    SnowField sweep;
+    sweep.resize(320,300);
+    for(auto& h:sweep.snowPixels)h=25;
+    CHECK(!sweep.sweeping);
+    CHECK(sweep.maxHeightFor(300)==200);
+    sweep.snowPixels[160]=200;
+    sweep.advance(0.0f,0,0.01f);
+    CHECK(sweep.sweeping);
+    const std::uint64_t beforeSweep=sweep.totalPixels();
+    for(int frame=0;frame<10;++frame)sweep.advance(0.0f,0,0.10f);
+    CHECK(sweep.totalPixels()<beforeSweep);
+    CHECK(sweep.totalPixels()>0); // clearing front has not yet crossed all
+    for(int frame=0;frame<23;++frame)sweep.advance(0.0f,0,0.10f);
+    CHECK(!sweep.sweeping);
+    CHECK(sweep.totalPixels()==0);
+    CHECK(sweep.completedSweeps==1);
+    CHECK(sweep.averageDepth()==0.0f);
 
     // Fire heat simulation: continuous unsegmented thermal pixels, channel
     // separation, horizontal mirror, size bounds, opacity and silence decay.
