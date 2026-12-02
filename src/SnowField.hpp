@@ -4,26 +4,26 @@
 #include <cstddef>
 #include <cstdint>
 #include <numeric>
+#include <utility>
 #include <vector>
 
 namespace spectrum {
 
-// Full-viewport, audio-driven snowfall. All positions/depths are normalized,
-// so live monitor resizing and portrait/landscape layouts remain safe.
+// Flying sprites use normalized positions; snow on the ground is stored in
+// *physical display pixels* for one-pixel collision / one-pixel avalanches.
 struct SnowFlake {
     float x=0, y=0;           // viewport fraction, screen top = 0
     float vx=0, vy=0;         // fraction per second
-    float radius=2, phase=0; // size in px, eddy phase
+    float radius=2, phase=0; // visible radius in pixels
     float opacity=0.8f, layer=0.5f;
 };
 
 struct SnowField {
-    static constexpr int kColumns=192;
     static constexpr std::size_t kMaxFlakes=720;
     static constexpr float kSweepThreshold=2.0f/3.0f;
+    static constexpr float kStickProbability=0.24f;
     std::vector<SnowFlake> flakes{};
-    std::vector<float> depth=std::vector<float>(kColumns,0.0f);
-    std::vector<float> smoothed=std::vector<float>(kColumns,0.0f);
+    std::vector<std::uint16_t> snowPixels{}; // snow thickness per 1px column
     std::uint32_t seed=0x614a2b11u;
     float elapsed=0, spawnBudget=0, sweepTime=0;
     bool sweeping=false;
@@ -39,35 +39,133 @@ struct SnowField {
         }
         return "NORMAL";
     }
+
     float random() {
         seed=1664525u*seed+1013904223u;
         return static_cast<float>(seed>>8)*(1.0f/16777216.0f);
     }
+
     void resize(int w,int h) {
-        // Normalized flake positions/piles survive a window resize.
-        viewWidth=std::max(1,w);
-        viewHeight=std::max(1,h);
+        const int nextW=std::clamp(w,1,8192);
+        const int nextH=std::clamp(h,1,8192);
+        if(nextW==viewWidth && nextH==viewHeight &&
+           static_cast<int>(snowPixels.size())==viewWidth)return;
+        // Resample actual deposited pixels only on resize, preserving the
+        // visible snowbank shape and approximate normalized cover depth.
+        const int prevW=viewWidth,prevH=viewHeight;
+        std::vector<std::uint16_t> next(static_cast<std::size_t>(nextW),0);
+        if(!snowPixels.empty()) {
+            for(int i=0;i<nextW;++i){
+                const int source=std::clamp(
+                    static_cast<int>((static_cast<float>(i)+0.5f)*prevW/nextW),
+                    0,prevW-1);
+                const int pixels=static_cast<int>(std::lround(
+                    static_cast<float>(snowPixels[source])*nextH/prevH));
+                next[i]=static_cast<std::uint16_t>(
+                    std::clamp(pixels,0,maxHeightFor(nextH)));
+            }
+        }
+        viewWidth=nextW;
+        viewHeight=nextH;
+        snowPixels.swap(next);
     }
+
+    static int maxHeightFor(int height) {
+        return std::max(1,static_cast<int>(std::ceil(
+                   kSweepThreshold*static_cast<float>(height))));
+    }
+
+    int columnHeight(int px) const {
+        if(snowPixels.empty())return 0;
+        return snowPixels[static_cast<std::size_t>(
+            std::clamp(px,0,viewWidth-1))];
+    }
+
+    std::uint64_t totalPixels() const {
+        return std::accumulate(snowPixels.begin(),snowPixels.end(),
+                               std::uint64_t{0});
+    }
+
+    // Actual settled pixels / total screen pixels, not a synthesized fill.
     float averageDepth() const {
-        return std::accumulate(depth.begin(),depth.end(),0.0f)/
-               static_cast<float>(kColumns);
+        if(snowPixels.empty())return 0.0f;
+        return static_cast<float>(totalPixels())/
+               static_cast<float>(viewWidth*viewHeight);
     }
+
     float depthAt(float fraction) const {
-        const float pos=std::clamp(fraction,0.0f,1.0f)*(kColumns-1);
-        const auto lo=static_cast<int>(pos);
-        const int hi=std::min(lo+1,kColumns-1);
-        const float t=pos-lo;
-        return std::clamp(smoothed[lo]*(1.0f-t)+smoothed[hi]*t,0.0f,1.0f);
+        if(snowPixels.empty())return 0.0f;
+        const float x=std::clamp(fraction,0.0f,1.0f)*(viewWidth-1);
+        const int lo=static_cast<int>(x);
+        const int hi=std::min(lo+1,viewWidth-1);
+        const float mix=x-static_cast<float>(lo);
+        return (snowPixels[static_cast<std::size_t>(lo)]*(1.0f-mix)+
+                snowPixels[static_cast<std::size_t>(hi)]*mix)/
+                static_cast<float>(viewHeight);
     }
+
+    // One grain of snow occupies exactly one *screen pixel*. When a grain
+    // hits a hilltop, it may stick, or roll one horizontal pixel at a time
+    // down its lower neighbor until it reaches a shoulder or valley.
+    // This conserves snow volume: there is no arbitrary settling fill.
+    void depositPixel(int pixelX) {
+        if(snowPixels.empty()||sweeping)return;
+        int x=std::clamp(pixelX,0,viewWidth-1);
+        const int ceiling=maxHeightFor(viewHeight);
+        constexpr int kMaxSlideSteps=512; // bounded work even on huge peaks
+        for(int step=0;step<kMaxSlideSteps;++step) {
+            const int here=columnHeight(x);
+            const int left=x>0?columnHeight(x-1):here;
+            const int right=x+1<viewWidth?columnHeight(x+1):here;
+            const bool l=x>0 && left<here;
+            const bool r=x+1<viewWidth && right<here;
+            if(!l&&!r)break;
+            // Frost can adhere to an exposed crest; otherwise gravity rolls
+            // it down a lower adjacent column. Bias toward a steeper drop,
+            // but leave randomness for asymmetrical real-looking drifts.
+            if(random()<kStickProbability)break;
+            if(l&&r) {
+                const float chooseLeft=left==right?0.5f:
+                    (left<right?0.85f:0.15f);
+                x+=random()<chooseLeft?-1:1;
+            }else x+=l?-1:1;
+        }
+        if(snowPixels[static_cast<std::size_t>(x)]<ceiling)
+            ++snowPixels[static_cast<std::size_t>(x)];
+    }
+
+    // Land a visible flake as a disc of snow grains, proportional to the
+    // *rendered flake's radius*. Each grain can settle or travel separately.
+    // No broad artificial deposits over coarse columns.
+    int depositFlake(float fraction,float radius) {
+        if(snowPixels.empty()||sweeping)return 0;
+        const float r=std::clamp(radius,0.6f,10.0f);
+        const int grains=std::clamp(
+            static_cast<int>(std::lround(3.14159265f*r*r*0.52f)),1,164);
+        const int center=std::clamp(
+            static_cast<int>(fraction*viewWidth),0,viewWidth-1);
+        for(int i=0;i<grains;++i) {
+            // Uniform area sampling across the flake's small round footprint.
+            const float distance=std::sqrt(random())*r;
+            const float angle=6.283185307f*random();
+            const int dx=static_cast<int>(std::lround(
+                std::cos(angle)*distance));
+            depositPixel(center+dx);
+        }
+        return grains;
+    }
+
     void startSweep() {
         if(!sweeping) {
             sweeping=true;
             sweepTime=0.0f;
         }
     }
+
     float sweepFraction() const {
         return sweeping?std::clamp(sweepTime/3.2f,0.0f,1.0f):0.0f;
     }
+
     void advance(float vu,int density,float dt,float bassPulse=0.0f) {
         const float delta=std::clamp(dt,0.0f,0.10f);
         density=std::clamp(density,0,2);
@@ -76,9 +174,8 @@ struct SnowField {
         displayedVU=vu;
         elapsed+=delta;
         const float densityScale=density==0?0.48f:density==2?1.70f:1.0f;
-        // Snow intensity, flake size and falling speed are responsive to
-        // measured VU, with an ambient trickle during quiet passages.
-        const float fallRate=(15.0f+150.0f*vu+40.0f*bassPulse)*densityScale;
+        const float fallRate=(15.0f+150.0f*vu+
+                              40.0f*bassPulse)*densityScale;
         const float gust=0.023f*std::sin(elapsed*0.65f)+
                          0.012f*std::sin(elapsed*1.76f)+
                          0.016f*bassPulse;
@@ -106,33 +203,28 @@ struct SnowField {
 
         for(std::size_t i=0;i<flakes.size();) {
             auto& f=flakes[i];
-            const float swirl=0.020f*std::sin(elapsed*3.2f+f.phase+
-                                              f.y*7.0f);
+            const float swirl=0.020f*std::sin(
+                elapsed*3.2f+f.phase+f.y*7.0f);
             f.x+=delta*(f.vx+gust+swirl);
-            f.y+=delta*(f.vy+0.006f*std::sin(elapsed*5.7f+f.phase));
+            f.y+=delta*(f.vy+0.006f*
+                std::sin(elapsed*5.7f+f.phase));
             if(sweeping) {
-                // A sideways snowplow gust pushes loose flakes away as the
-                // clearing front crosses the viewport.
                 const float front=sweepFraction();
                 if(f.x<front+0.08f)
                     f.x+=delta*(0.23f+0.18f*front);
             }
             if(f.x>=1.05f)f.x-=1.10f;
             if(f.x< -0.05f)f.x+=1.10f;
-            const float snowLine=1.0f-depthAt(f.x);
-            const bool landed=f.y>=snowLine || f.y>1.05f;
+            const int pixelX=std::clamp(
+                static_cast<int>(f.x*viewWidth),0,viewWidth-1);
+            const float snowLine=1.0f-
+                 static_cast<float>(columnHeight(pixelX))/viewHeight;
+            // The visible outer edge touches the pile before the sprite's
+            // center does; no flake disappears mysteriously inside a drift.
+            const bool landed=f.y+f.radius/viewHeight>=snowLine ||
+                              f.y>1.05f;
             if(landed) {
-                if(!sweeping) {
-                    const int x=std::clamp(
-                        static_cast<int>(f.x*kColumns),0,kColumns-1);
-                    const float amount=(0.0011f+0.0016f*f.layer)*
-                                       densityScale;
-                    for(int d=-2;d<=2;++d) {
-                        const int col=std::clamp(x+d,0,kColumns-1);
-                        depth[col]=std::min(0.68f,depth[col]+
-                                          amount/(2.0f+std::abs(d)));
-                    }
-                }
+                if(!sweeping)depositFlake(f.x,f.radius);
                 flakes[i]=flakes.back();
                 flakes.pop_back();
             }else ++i;
@@ -140,40 +232,22 @@ struct SnowField {
 
         if(sweeping) {
             sweepTime+=delta;
-            const float front=sweepFraction();
-            // The actual pile clears left-to-right, with a bright snow
-            // spray at the moving edge, rather than instantly disappearing.
-            for(int col=0;col<kColumns;++col){
-                const float x=(static_cast<float>(col)+0.5f)/kColumns;
-                if(x<front)
-                    depth[col]=0.0f;
-            }
+            const int cleared=std::clamp(
+                static_cast<int>(std::ceil(sweepFraction()*viewWidth)),
+                0,viewWidth);
+            std::fill(snowPixels.begin(),snowPixels.begin()+cleared,0);
             if(sweepTime>=3.2f) {
                 sweeping=false;
-                sweepTime=0;
-                std::fill(depth.begin(),depth.end(),0.0f);
+                sweepTime=0.0f;
+                std::fill(snowPixels.begin(),snowPixels.end(),0);
                 ++completedSweeps;
             }
-        }else{
-            // Even coverage eventually reaches the threshold; flake landings
-            // make local mounds while this settling layer smooths the floor.
-            const float settling=(0.00165f+0.0068f*vu)*
-                                  densityScale*delta;
-            for(int col=0;col<kColumns;++col) {
-                const float drift=0.80f+0.20f*
-                    std::sin(col*0.28f+elapsed*0.065f);
-                depth[col]=std::min(0.68f,depth[col]+settling*drift);
-            }
-            if(averageDepth()>=kSweepThreshold-0.015f)
-                startSweep();
-        }
-        // Diffuse the deposited layer, preventing one anomalous landing
-        // from making a sharp rectangular spike.
-        for(int col=0;col<kColumns;++col) {
-            const float a=depth[std::max(0,col-1)];
-            const float b=depth[col];
-            const float c=depth[std::min(kColumns-1,col+1)];
-            smoothed[col]=0.22f*a+0.56f*b+0.22f*c;
+        }else if(!snowPixels.empty()) {
+            // Only real deposited grains grow the snowpack. Start the
+            // sweeping gust when a real peak reaches 2/3 viewport height.
+            const int peak=*std::max_element(snowPixels.begin(),
+                                              snowPixels.end());
+            if(peak>=maxHeightFor(viewHeight))startSweep();
         }
     }
 };
