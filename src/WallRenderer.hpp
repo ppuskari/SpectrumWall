@@ -4,6 +4,7 @@
 #include "RetroAssets.hpp"
 #include "FireHeat.hpp"
 #include "FireAccents.hpp"
+#include "SnowField.hpp"
 #include <filesystem>
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -14,13 +15,14 @@
 
 namespace spectrum {
 enum class ScreenRole { Center, Left, Right, Waterfall };
-enum class SpectrumStyle { Led = 0, Lines = 1, Hybrid = 2, Fire = 3 };
+enum class SpectrumStyle { Led = 0, Lines = 1, Hybrid = 2, Fire = 3, Snow = 4 };
 inline const char* spectrumStyleName(SpectrumStyle style) {
     switch (style) {
     case SpectrumStyle::Led: return "LED";
     case SpectrumStyle::Lines: return "FLUID LINES";
     case SpectrumStyle::Hybrid: return "HYBRID";
     case SpectrumStyle::Fire: return "FIRE";
+    case SpectrumStyle::Snow: return "SNOW";
     }
     return "LED";
 }
@@ -49,6 +51,8 @@ struct ScreenWindow {
     bool glowUnsupported = false;
     std::vector<AudioSpark> sparks{};
     FireLayer leftFire{}, rightFire{};
+    SnowField snow{};
+    bool snowInitialized=false;
     float sparkBudget=0.0f;
     std::uint32_t sparkRandomState=0x19d04b7du;
 };
@@ -74,10 +78,13 @@ public:
     void toggleParticles() { particlesEnabled_ = !particlesEnabled_; }
     void cycleSpectrumStyle() {
         spectrumStyle_ = static_cast<SpectrumStyle>(
-            (static_cast<int>(spectrumStyle_) + 1) % 4);
+            (static_cast<int>(spectrumStyle_) + 1) % 5);
     }
     void setSpectrumStyle(SpectrumStyle style) { spectrumStyle_ = style; }
     SpectrumStyle spectrumStyle() const { return spectrumStyle_; }
+    void cycleSnowDensity() { snowDensity_=(snowDensity_+1)%3; }
+    void setSnowDensity(int value) { snowDensity_=std::clamp(value,0,2); }
+    int snowDensity() const { return snowDensity_; }
     void cycleFirePalette() { firePalette_=(firePalette_+1)%3; }
     void setFirePalette(int value) { firePalette_=std::clamp(value,0,2); }
     int firePalette() const { return firePalette_; }
@@ -139,6 +146,8 @@ private:
     void drawScreen(ScreenWindow& screen, const VisualState& state, int palette,
                     SmoothingMode smoothing,float dt);
     void drawShortcutHelp(const ScreenWindow& screen, float width, float height);
+    void drawSnowScreen(ScreenWindow& screen, const VisualState& state,
+                        float width,float height,float dt);
     void drawRetro3D(SDL_Renderer* r,float width,float height);
     void drawFirePane(ScreenWindow& screen, FireLayer& layer,
                       SDL_FRect plot,
@@ -208,6 +217,7 @@ private:
     bool centerMirror_ = true;
     bool rightPortraitMirror_ = true;
     SpectrumStyle spectrumStyle_ = SpectrumStyle::Lines;
+    int snowDensity_=1; // light / normal / blizzard, also modulated by VU
     int firePalette_ = 0; // 0 classic / 1 blue gas / 2 plasma
     int firePeaks_ = 0; // 0 off / 1 flashes / 2 hold
     bool fireLines_ = false;

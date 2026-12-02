@@ -9,6 +9,7 @@
 #include "ParticleMath.hpp"
 #include "FireHeat.hpp"
 #include "FireAccents.hpp"
+#include "SnowField.hpp"
 #include <array>
 
 #include <cmath>
@@ -33,6 +34,142 @@ int main() {
         stereo[i * 2] = 0.6f * std::sin(2.0f * pi * 110.0f * t);
         stereo[i * 2 + 1] = 0.4f * std::sin(2.0f * pi * 880.0f * t);
     }
+
+    // Snow settling physics is now made of exact screen pixels. There must
+    // be NO fake settling that raises the screen without actual landings.
+    SnowField unfallen;
+    unfallen.resize(320,240);
+    CHECK(unfallen.totalPixels()==0);
+    unfallen.advance(0.0f,0,0.01f);
+    CHECK(unfallen.totalPixels()==0);
+    CHECK(unfallen.snowPixels.size()==320);
+    CHECK(unfallen.columnHeight(100)==0);
+
+    // A larger displayed flake deposits proportionally more physical snow.
+    SnowField tinyFlake, largeFlake;
+    tinyFlake.resize(320,720);
+    largeFlake.resize(320,720);
+    const int tinyGrains=tinyFlake.depositFlake(0.5f,1.0f);
+    const int largeGrains=largeFlake.depositFlake(0.5f,7.0f);
+    CHECK(tinyGrains>=1 && largeGrains>tinyGrains*25);
+    CHECK(tinyFlake.totalPixels()==static_cast<std::uint64_t>(tinyGrains));
+    CHECK(largeFlake.totalPixels()==static_cast<std::uint64_t>(largeGrains));
+    CHECK(largeFlake.columnHeight(160) > 0);
+    CHECK(largeFlake.averageDepth()>tinyFlake.averageDepth());
+
+    // Snow on top of a tall peak rolls in one-pixel lateral hops toward
+    // a lower neighbor, with a nonzero probability of sticking to the tip.
+    SnowField avalanche;
+    avalanche.resize(128,240);
+    avalanche.snowPixels[63]=28;
+    avalanche.snowPixels[64]=42;
+    avalanche.snowPixels[65]=27;
+    const std::uint64_t initialMass=avalanche.totalPixels();
+    for(int i=0;i<120;++i)avalanche.depositPixel(64);
+    CHECK(avalanche.totalPixels()==initialMass+120);
+    CHECK(avalanche.snowPixels[64]>42); // some stick on the peak
+    CHECK(avalanche.snowPixels[62]>0 ||
+          avalanche.snowPixels[66]>0); // others slide off shoulders
+    CHECK(avalanche.columnHeight(64)<160);
+
+    // Open boundary regression: snow that falls outside or lands directly
+    // against the screen edge MUST NOT be clamped onto edge columns.
+    SnowField openEdges;
+    openEdges.resize(320,240);
+    const int gutter=openEdges.edgeRunoffPixels();
+    CHECK(gutter>=2);
+    CHECK(!openEdges.canSettleAt(0));
+    CHECK(!openEdges.canSettleAt(319));
+    CHECK(openEdges.canSettleAt(gutter));
+    CHECK(!openEdges.depositPixel(-1));
+    CHECK(!openEdges.depositPixel(320));
+    CHECK(!openEdges.depositPixel(0));
+    CHECK(!openEdges.depositPixel(319));
+    CHECK(openEdges.depositFlake(-0.05f,8.0f)==0);
+    CHECK(openEdges.depositFlake(1.05f,8.0f)==0);
+    CHECK(openEdges.totalPixels()==0);
+    for(int i=0;i<150;++i){
+        openEdges.depositFlake(0.001f,6.0f);
+        openEdges.depositFlake(0.999f,6.0f);
+    }
+    CHECK(openEdges.columnHeight(0)==0);
+    CHECK(openEdges.columnHeight(319)==0);
+    CHECK(openEdges.columnHeight(gutter-1)==0);
+    CHECK(openEdges.columnHeight(319-gutter+1)==0);
+
+    // A raised ridge near the side can shed grains off-screen.  Once the
+    // grain rolls into the gutter it disappears instead of forming a wall.
+    SnowField runoff;
+    runoff.resize(320,240);
+    const int first=runoff.edgeRunoffPixels();
+    runoff.snowPixels[first]=45;
+    runoff.snowPixels[first+1]=44;
+    const std::uint64_t beforeRunoff=runoff.totalPixels();
+    int stayed=0;
+    for(int i=0;i<200;++i)
+        stayed+=runoff.depositPixel(first)?1:0;
+    CHECK(stayed>0);
+    CHECK(stayed<200);
+    CHECK(runoff.totalPixels()==beforeRunoff+
+          static_cast<std::uint64_t>(stayed));
+    CHECK(runoff.snowPixels[0]==0);
+    CHECK(runoff.snowPixels[first-1]==0);
+
+    // Flying flakes exit the display instead of wrapping into the
+    // opposite edge and later depositing a second time.
+    SnowField exitSnow;
+    exitSnow.resize(320,240);
+    SnowFlake escaped;
+    escaped.x=1.06f; escaped.y=0.5f;
+    exitSnow.flakes.push_back(escaped);
+    exitSnow.advance(0.0f,0,0.01f);
+    CHECK(exitSnow.flakes.empty());
+    CHECK(exitSnow.totalPixels()==0);
+
+    // VU must affect weather intensity, but the deposited height must only
+    // reflect real flake contacts (not a timer or blanket increase).
+    SnowField quietSnow, stormSnow;
+    quietSnow.resize(1080,1920);
+    stormSnow.resize(3440,1440);
+    CHECK(quietSnow.viewWidth==1080 && quietSnow.viewHeight==1920);
+    for(int frame=0;frame<100;++frame) {
+        quietSnow.advance(0.0f,1,0.10f,0.0f);
+        stormSnow.advance(0.88f,2,0.10f,0.55f);
+    }
+    CHECK(stormSnow.flakes.size()>quietSnow.flakes.size());
+    CHECK(stormSnow.totalPixels()>quietSnow.totalPixels());
+    CHECK(stormSnow.flakes.size()<=SnowField::kMaxFlakes);
+    CHECK(SnowField::densityName(0)[0]=='L');
+    CHECK(SnowField::densityName(2)[0]=='B');
+    CHECK(stormSnow.depthAt(-1.0f)>=0.0f);
+    CHECK(stormSnow.depthAt(2.0f)<=SnowField::kSweepThreshold);
+
+    // Preserve snow shape on a window resize, with resampled pixel height.
+    const float beforeResize=stormSnow.averageDepth();
+    stormSnow.resize(1080,1600);
+    CHECK(stormSnow.viewWidth==1080 && stormSnow.viewHeight==1600);
+    CHECK(std::abs(stormSnow.averageDepth()-beforeResize)<0.01f);
+    CHECK(stormSnow.totalPixels()>0);
+
+    // Real snow reaching 2/3 height triggers a moving sweep. Only the
+    // swept columns are cleared, followed by a fresh empty snowpack.
+    SnowField sweep;
+    sweep.resize(320,300);
+    for(auto& h:sweep.snowPixels)h=25;
+    CHECK(!sweep.sweeping);
+    CHECK(sweep.maxHeightFor(300)==200);
+    sweep.snowPixels[160]=200;
+    sweep.advance(0.0f,0,0.01f);
+    CHECK(sweep.sweeping);
+    const std::uint64_t beforeSweep=sweep.totalPixels();
+    for(int frame=0;frame<10;++frame)sweep.advance(0.0f,0,0.10f);
+    CHECK(sweep.totalPixels()<beforeSweep);
+    CHECK(sweep.totalPixels()>0); // clearing front has not yet crossed all
+    for(int frame=0;frame<23;++frame)sweep.advance(0.0f,0,0.10f);
+    CHECK(!sweep.sweeping);
+    CHECK(sweep.totalPixels()==0);
+    CHECK(sweep.completedSweeps==1);
+    CHECK(sweep.averageDepth()==0.0f);
 
     // Fire heat simulation: continuous unsegmented thermal pixels, channel
     // separation, horizontal mirror, size bounds, opacity and silence decay.
@@ -200,7 +337,7 @@ int main() {
     CHECK(compactWrapped.page == 1);
     const auto tinyHelp = shortcutHelpLayout(350.0f, 300.0f, 0);
     CHECK(tinyHelp.compact && tinyHelp.scale > 0.0f && tinyHelp.scale < 1.0f);
-    CHECK(kVisualShortcuts.size() == 18);
+    CHECK(kVisualShortcuts.size() == 19);
     CHECK(kControlShortcuts.size() == 14);
     for (const auto& item : kVisualShortcuts) {
         CHECK(item.key != nullptr && item.key[0] != '\0');
@@ -384,7 +521,8 @@ int main() {
     SessionSettings settings;
     settings.bands = 192;
     settings.palette = 7;
-    settings.visual = 3;
+    settings.visual = 4;
+    settings.snow_density = 2;
     settings.fire_palette = 2;
     settings.fire_peaks = 2;
     settings.fire_lines = true;
@@ -411,7 +549,8 @@ int main() {
     auto restored = readSessionSettings(configPath, &loaded);
     CHECK(loaded);
     CHECK(restored.bands == 192 && restored.palette == 7);
-    CHECK(restored.visual == 3 && restored.smoothing == 2);
+    CHECK(restored.visual == 4 && restored.smoothing == 2);
+    CHECK(restored.snow_density == 2);
     CHECK(restored.fire_palette==2 && restored.fire_peaks==2);
     CHECK(restored.fire_lines && restored.fire_meters);
     CHECK(restored.fire_speed==2);
@@ -437,6 +576,7 @@ int main() {
     CHECK(loaded);
     CHECK(restored.bands == 64 && restored.palette == 1);
     CHECK(restored.visual == 0);
+    CHECK(restored.snow_density == 2);
     CHECK(restored.fire_palette==2 && restored.fire_peaks==2);
     CHECK(restored.fire_lines && restored.fire_meters);
     CHECK(restored.fire_quality==0);

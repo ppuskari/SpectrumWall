@@ -346,6 +346,11 @@ void WallRenderer::drawScreen(ScreenWindow& screen, const VisualState& state,
     int width = 0, height = 0;
     if (!SDL_GetRenderOutputSize(r, &width, &height)) return;
     const float w = static_cast<float>(width), h = static_cast<float>(height);
+    const bool snowDisplay=spectrumStyle_==SpectrumStyle::Snow &&
+                           screen.role!=ScreenRole::Waterfall;
+    if(snowDisplay) {
+        drawSnowScreen(screen,state,w,h,dt);
+    } else {
     const auto pulse = static_cast<Uint8>(state.bassPulse * 20.0f);
     SDL_SetRenderDrawColor(r, static_cast<Uint8>(6 + pulse / 3),
                           static_cast<Uint8>(10 + pulse / 2),
@@ -374,6 +379,7 @@ void WallRenderer::drawScreen(ScreenWindow& screen, const VisualState& state,
     // Foreground sparks remain visible over full-height LED/Hybrid bars.
     // Keep the measurement and keyboard layers above them.
     drawParticles(screen,state,w,h,dt,theme);
+    }
     if (screen.role == ScreenRole::Center)
         drawRetro3D(r, w, h);
     if (engineeringEnabled_)
@@ -399,9 +405,27 @@ void WallRenderer::drawScreen(ScreenWindow& screen, const VisualState& state,
         SDL_RenderDebugTextFormat(r, 8.0f, 29.0f, "ENGINEERING: dBFS / LOG Hz");
     if (screen.role == ScreenRole::Center && stereoBalanceEnabled_)
         SDL_RenderDebugText(r, 8.0f, 40.0f, "STEREO RMS BALANCE: ON");
-    SDL_RenderDebugTextFormat(r,8.0f,54.0f,"PARTICLES: %s  SPARKS: %zu",
-                              particlesEnabled_?"ON":"OFF",
-                              screen.sparks.size());
+    if (snowDisplay)
+        SDL_RenderDebugTextFormat(r,8.0f,54.0f,
+            "SNOWFLAKES: %zu / %zu",
+            screen.snow.flakes.size(),SnowField::kMaxFlakes);
+    else
+        SDL_RenderDebugTextFormat(r,8.0f,54.0f,
+            "PARTICLES: %s  SPARKS: %zu",
+            particlesEnabled_?"ON":"OFF",
+            screen.sparks.size());
+    if (spectrumStyle_ == SpectrumStyle::Snow && snowDisplay) {
+        SDL_RenderDebugTextFormat(r,8.0f,65.0f,
+            "SNOW %s | VU %.0f%% | COVER %.0f%%",
+            SnowField::densityName(snowDensity_),
+            screen.snow.displayedVU*100.0f,
+            screen.snow.averageDepth()*100.0f);
+        SDL_RenderDebugTextFormat(r,8.0f,76.0f,
+            "SWEEP: %s | COMPLETED: %llu",
+            screen.snow.sweeping?"CLEARING":"ACCUMULATING",
+            static_cast<unsigned long long>(
+                screen.snow.completedSweeps));
+    }
     if (spectrumStyle_ == SpectrumStyle::Fire) {
         SDL_RenderDebugTextFormat(r,8.0f,65.0f,
             "FIRE %s | TIPS %s | RIDGE %s",
